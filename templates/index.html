@@ -1,0 +1,256 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>CSV → Planner</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <style>
+    .grid { display:grid; gap:1rem; }
+    .grid-3 { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .grid-4 { grid-template-columns: repeat(4,minmax(0,1fr)); }
+    .sticky-head thead th { position: sticky; top: 0; background: var(--pico-background-color); }
+    .nowrap { white-space: nowrap; }
+    .pill { padding: .2rem .6rem; border-radius: 999px; background: #eee; }
+  </style>
+</head>
+<body class="container">
+
+  <h2>CSV → Planner</h2>
+
+  <!-- Active CSV banner -->
+  {% if session.get('csv_text') %}
+    <article class="contrast">
+      <strong>Active CSV:</strong>
+      {{ session.get('csv_name','(unnamed)') }} — hash
+      <code>{{ session.get('csv_hash','-') }}</code><br>
+      <small>Uploading a new file replaces the active CSV.</small>
+    </article>
+  {% endif %}
+
+  <!-- Replace CSV form (fresh upload) -->
+  <form method="post" enctype="multipart/form-data">
+    <fieldset class="grid grid-4">
+      <label>CSV File
+        <input type="file" name="csvfile" accept=".csv" required>
+      </label>
+      <label>FTEs
+        <input type="number" name="ftes" step="0.1" value="{{ defaults.ftes }}">
+      </label>
+      <label>Workdays / week
+        <input type="number" name="wdwk" step="0.1" value="{{ defaults.wdwk }}">
+      </label>
+      <label>Partial factor
+        <input type="number" name="pfac" step="0.1" value="{{ defaults.pfac }}">
+      </label>
+    </fieldset>
+    <fieldset class="grid grid-4">
+      <label>Start date
+        <input type="date" name="sdate" value="{{ defaults.sdate }}">
+      </label>
+      <label>Priority threshold (≤)
+        <input type="text" name="prio_thr" placeholder="e.g., 3">
+      </label>
+      <label>Capex (one-time)
+        <input type="number" name="capex" step="0.01" placeholder="optional">
+      </label>
+      <label>Opex per FTE / month
+        <input type="number" name="opex" step="0.01" placeholder="optional">
+      </label>
+    </fieldset>
+    <button type="submit">Upload & Build Plan</button>
+  </form>
+
+  {% if error %}
+    <article class="contrast"><strong>Error:</strong> {{ error }}</article>
+  {% endif %}
+
+  {% if result %}
+    <hr>
+
+    <!-- Column Mapper / Re-interpret -->
+    <details>
+      <summary><strong>Column Mapper (override auto-detection)</strong></summary>
+      <form method="post">
+        <input type="hidden" name="use_session" value="1">
+        <div class="grid grid-4">
+          <label>Task
+            <select name="map_task">
+              {% for c in df_columns %}
+                <option value="{{ c }}" {% if c == result.plan.columns.task %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Module
+            <select name="map_module">
+              {% for c in df_columns %}
+                <option value="{{ c }}" {% if c == result.plan.columns.module %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Priority
+            <select name="map_priority">
+              {% for c in df_columns %}
+                <option value="{{ c }}" {% if c == result.plan.columns.priority %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Available
+            <select name="map_available">
+              {% for c in df_columns %}
+                <option value="{{ c }}" {% if c == result.plan.columns.available %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Effort (text)
+            <select name="map_effort">
+              {% for c in df_columns %}
+                <option value="{{ c }}" {% if c == result.plan.columns.effort_text %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+
+        <div class="grid grid-4">
+          <label>FTEs
+            <input type="number" name="ftes" step="0.1" value="{{ result.plan.summary.ftes }}">
+          </label>
+          <label>Workdays / week
+            <input type="number" name="wdwk" step="0.1" value="5">
+          </label>
+          <label>Partial factor
+            <input type="number" name="pfac" step="0.1" value="0.5">
+          </label>
+          <label>Start date
+            <input type="date" name="sdate" value="{{ result.plan.summary.start }}">
+          </label>
+        </div>
+        <div class="grid grid-4">
+          <label>Priority threshold (≤)
+            <input type="text" name="prio_thr" placeholder="e.g., 3">
+          </label>
+          <label>Capex (one-time)
+            <input type="number" name="capex" step="0.01" placeholder="optional">
+          </label>
+          <label>Opex per FTE / month
+            <input type="number" name="opex" step="0.01" placeholder="optional">
+          </label>
+        </div>
+        <button type="submit">Re-interpret</button>
+      </form>
+    </details>
+
+    <h3>Summary</h3>
+    <div class="grid grid-4">
+      <article><header>Total Effort (PD)</header><h3>{{ result.plan.summary.total_pd }}</h3></article>
+      <article><header>FTEs</header><h3>{{ result.plan.summary.ftes }}</h3></article>
+      <article><header>Duration (workdays)</header><h3>{{ result.plan.summary.duration_wd }}</h3></article>
+      <article><header>Duration (weeks)</header><h3>{{ result.plan.summary.duration_wk }}</h3></article>
+      <article><header>Start</header><h3>{{ result.plan.summary.start }}</h3></article>
+      <article><header>End</header><h3>{{ result.plan.summary.end or "-" }}</h3></article>
+      <article><header>Est. Cost</header><h3>{{ result.plan.summary.est_cost or "-" }}</h3></article>
+      <article><header>Rows parsed</header><h3>{{ result.rows_json|length }}</h3></article>
+    </div>
+
+    {% if result.plan.summary.zero_eff_rows or result.plan.summary.warnings %}
+      <article class="contrast">
+        <strong>Parsing warnings</strong><br>
+        Zero-effort rows: <span class="pill">{{ result.plan.summary.zero_eff_rows }}</span>
+        {% if result.plan.summary.warnings %}
+          <ul>
+            {% for w in result.plan.summary.warnings %}
+              <li>{{ w }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        <small>Tip: Adjust the <em>Effort (text)</em> mapping or fix the CSV values (e.g., “4–5 days”, “2 weeks”).</small>
+      </article>
+    {% endif %}
+
+    <h3>Gantt</h3>
+    <div id="gantt" style="height:520px;"></div>
+    <script>
+      const rows = {{ result.rows_json | tojson }};
+      const cols = {{ result.cols_map  | tojson }};
+
+      // included tasks with start+end
+      const inc = rows.filter(r => r.included && r.duration_wd > 0 && r.start_date && r.end_date);
+      if (inc.length === 0) {
+        document.getElementById("gantt").innerHTML =
+          '<p style="padding:1rem;">No included tasks with duration to display.</p>';
+      } else {
+        const labels   = inc.map(r => `${r[cols.module] || 'Unassigned'} — ${r[cols.task]}`);
+        const startMS  = inc.map(r => Date.parse(r.start_date));
+        const endMS    = inc.map(r => Date.parse(r.end_date));
+        const durMS    = endMS.map((e,i) => e - startMS[i]);
+
+        // color by module
+        const modules  = inc.map(r => r[cols.module] || "Unassigned");
+        const palette  = {};
+        const baseColors = ["#636EFA","#EF553B","#00CC96","#AB63FA","#FFA15A","#19D3F3","#FF6692","#B6E880","#FF97FF","#FECB52"];
+        modules.forEach(m => { if (!(m in palette)) palette[m] = baseColors[Object.keys(palette).length % baseColors.length]; });
+        const colors = modules.map(m => palette[m]);
+
+        // stacked bar workaround: invisible offset + visible duration (works with date axis)
+        const offsetTrace = {
+          type: "bar", orientation: "h",
+          x: startMS, y: labels, marker: {opacity: 0}, hoverinfo: "skip", showlegend: false
+        };
+        const durTrace = {
+          type: "bar", orientation: "h",
+          x: durMS, y: labels, marker: {color: colors},
+          text: inc.map((r,i) => `${r.start_date} → ${r.end_date} (${r.duration_wd} wd)`),
+          hoverinfo: "text", name: "Duration"
+        };
+        const layout = {
+          barmode: "stack",
+          xaxis: { type: "date", title: "Date" },
+          margin: { l: 340, r: 20, t: 10, b: 40 }
+        };
+        Plotly.newPlot("gantt", [offsetTrace, durTrace], layout, {displaylogo:false});
+      }
+    </script>
+
+    <h3>Backlog (normalized)</h3>
+    <div style="max-height:520px; overflow:auto;">
+      <table class="striped sticky-head">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>{{ result.plan.columns.module }}</th>
+            <th>{{ result.plan.columns.task }}</th>
+            <th>{{ result.plan.columns.priority }}</th>
+            <th>{{ result.plan.columns.available }}</th>
+            <th>{{ result.plan.columns.effort_text }}</th>
+            <th>Effort (PD)</th>
+            <th>Included?</th>
+            <th>Adjusted (PD)</th>
+            <th>Dur (WD)</th>
+            <th>Start</th>
+            <th>End</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in result.rows_json %}
+            <tr>
+              <td class="nowrap">{{ loop.index }}</td>
+              <td>{{ r[result.plan.columns.module] }}</td>
+              <td>{{ r[result.plan.columns.task] }}</td>
+              <td>{{ r[result.plan.columns.priority] }}</td>
+              <td>{{ r[result.plan.columns.available] }}</td>
+              <td>{{ r[result.plan.columns.effort_text] }}</td>
+              <td class="nowrap">{{ '%.2f'|format(r['effort_days']) }}</td>
+              <td>{{ 'Yes' if r['included'] else 'No' }}</td>
+              <td class="nowrap">{{ '%.2f'|format(r['adjusted_days']) }}</td>
+              <td>{{ r['duration_wd'] }}</td>
+              <td>{{ r['start_date'] }}</td>
+              <td>{{ r['end_date'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</body>
+</html>
